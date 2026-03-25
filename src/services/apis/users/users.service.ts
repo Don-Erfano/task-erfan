@@ -12,19 +12,13 @@ export class UsersService extends AbstractAPI {
   public async getUsers(): Promise<
     AxiosResponse<INetworkResponse<UsersResponse>>
   > {
-    return await this.http.request({
-      method: "GET",
-      url: `${this.url}`,
-    });
+    return this.get<INetworkResponse<UsersResponse>>();
   }
 
   /**
    * get user by id
    */
   public async getUserById(id: number): Promise<AxiosResponse<User>> {
-    return await this.http.request({
-      method: "GET",
-      url: `${this.url}/${id}`,
-    });
+    return this.get<User>(`/${id}`);
   }
 }

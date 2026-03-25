@@ -76,10 +76,19 @@ export default class HttpClient implements IHttpClient {
     this.middlewares?.forEach((mw) => {
       const env = mw.environment || process.env.NODE_ENV;
       if (env === process.env.NODE_ENV) {
-        this.adapter.interceptors.request.use(mw.onRequest, mw.onRequestError);
+        this.adapter.interceptors.request.use(
+          (config) => (mw.onRequest ? mw.onRequest(config) : config),
+          (error) =>
+            mw.onRequestError
+              ? mw.onRequestError(error)
+              : Promise.reject(error),
+        );
         this.adapter.interceptors.response.use(
-          mw.onResponse,
-          mw.onResponseError,
+          (response) => (mw.onResponse ? mw.onResponse(response) : response),
+          (error) =>
+            mw.onResponseError
+              ? mw.onResponseError(error)
+              : Promise.reject(error),
         );
       }
     });

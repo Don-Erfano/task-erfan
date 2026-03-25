@@ -15,6 +15,23 @@ export default class AuthMiddleware implements IMiddleware {
     config: InternalAxiosRequestConfig;
   }> = [];
 
+  private readonly tokenKey = "token";
+  private readonly refreshTokenKey = "refreshToken";
+
+  private get fallbackUrl(): string {
+    const fallback = process.env.NEXT_PUBLIC_FALLBACK || "login";
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return `${origin}/${fallback}`;
+  }
+
+  private handleAuthFailure() {
+    nookies.destroy(null, this.tokenKey);
+    nookies.destroy(null, this.refreshTokenKey);
+    if (typeof window !== "undefined") {
+      window.location.replace(this.fallbackUrl);
+    }
+  }
+
   private processQueue(error: any, token: string | null = null) {
     this.failedQueue.forEach(({ resolve, reject, config }) => {
       if (error) {
@@ -32,7 +49,8 @@ export default class AuthMiddleware implements IMiddleware {
     config: InternalAxiosRequestConfig,
   ): Promise<InternalAxiosRequestConfig> {
     if (typeof window !== "undefined") {
-      const { token } = nookies.get();
+      const cookies = nookies.get();
+      const token = cookies[this.tokenKey];
       if (token && config.headers) {
         config.headers.Authorization = `Bearer ${token}`;
       }
@@ -46,19 +64,22 @@ export default class AuthMiddleware implements IMiddleware {
     const originalRequest = error.config as InternalAxiosRequestConfig & {
       _retry?: boolean;
     };
-    const status = error.response?.status;
-    const code = error.response?.data?.code;
-    const fallback = process.env[`NEXT_PUBLIC_FALLBACK`] as string;
+
+    if (!originalRequest || !error.response) {
+      return Promise.reject(error);
+    }
+
+    const status = error.response.status;
 
     if (status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
 
-      const { refreshToken } = nookies.get();
+      const cookies = nookies.get();
+      const refreshToken = cookies[this.refreshTokenKey];
+
       if (!refreshToken) {
-        nookies.destroy(null, "token");
-        nookies.destroy(null, "refreshToken");
-        window.location.replace(`${window.location.origin}/${fallback}`);
-        return;
+        this.handleAuthFailure();
+        return Promise.reject(error);
       }
 
       if (this.isRefreshing) {
@@ -69,32 +90,38 @@ export default class AuthMiddleware implements IMiddleware {
 
       this.isRefreshing = true;
       try {
+        const refreshRoute = process.env.NEXT_PUBLIC_REFRESH_TOKEN_ROUTE;
+        if (!refreshRoute) {
+          throw new Error("Refresh token route is not defined");
+        }
+
         const resp = await axios.post(
-          process.env[`NEXT_PUBLIC_REFRESH_TOKEN_ROUTE`] as string,
+          refreshRoute,
           {},
           {
             headers: { Authorization: `Bearer ${refreshToken}` },
             withCredentials: true,
           },
         );
+
         const newToken = resp.data.token;
         if (!newToken) throw new Error("Invalid refresh token response");
-        nookies.set(null, "token", newToken, { path: "/" });
+
+        nookies.set(null, this.tokenKey, newToken, { path: "/" });
         this.processQueue(null, newToken);
+
         originalRequest.headers = originalRequest.headers || {};
         originalRequest.headers.Authorization = `Bearer ${newToken}`;
         return originalRequest;
       } catch (refreshError) {
         this.processQueue(refreshError, null);
-        nookies.destroy(null, "token");
-        nookies.destroy(null, "refreshToken");
-        window.location.replace(`${window.location.origin}/${fallback}`);
-        return;
+        this.handleAuthFailure();
+        return Promise.reject(refreshError);
       } finally {
         this.isRefreshing = false;
       }
     }
 
-    throw error;
+    return Promise.reject(error);
   }
 }
